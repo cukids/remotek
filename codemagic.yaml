@@ -6,37 +6,42 @@ workflows:
     environment:
       xcode: latest
     scripts:
-      - name: Locate remotek.xcodeproj and build unsigned IPA
+      - name: Auto-detect project and build remotek unsigned IPA
         script: |
           set -euo pipefail
 
-          # 1. Search entire repository (any depth) for remotek.xcodeproj
-          PROJ_PATH="$(find . -name 'remotek.xcodeproj' -type d | head -n 1 || true)"
+          # 1. Find any .xcodeproj in the repository
+          PROJ_PATH="$(find . -name '*.xcodeproj' -type d | head -n 1 || true)"
 
-          # 2. If not found, automatically unzip any uploaded remotek zip archive
+          # 2. If not found, auto-unzip remotek zip or AirPadTouch zip (or any .zip)
           if [ -z "$PROJ_PATH" ]; then
             ZIP_FILE="$(find . -maxdepth 3 -iname '*remotek*.zip' -type f | head -n 1 || true)"
+            if [ -z "$ZIP_FILE" ]; then
+              ZIP_FILE="$(find . -maxdepth 3 -iname '*.zip' -type f | head -n 1 || true)"
+            fi
             if [ -n "$ZIP_FILE" ]; then
               echo "ZIP 파일 발견 — 자동 압축 해제 중: $ZIP_FILE"
-              unzip -oq "$ZIP_FILE" -d _unzipped_remotek
-              PROJ_PATH="$(find _unzipped_remotek -name 'remotek.xcodeproj' -type d | head -n 1 || true)"
+              unzip -oq "$ZIP_FILE" -d _unzipped_src
+              PROJ_PATH="$(find _unzipped_src -name '*.xcodeproj' -type d | head -n 1 || true)"
             fi
           fi
 
-          # 3. Fallback: if still not found, print repo tree for diagnosis
           if [ -z "$PROJ_PATH" ]; then
-            echo "remotek.xcodeproj 파일을 찾을 수 없습니다. 현재 저장소 파일 목록:" >&2
+            echo ".xcodeproj 파일을 찾을 수 없습니다. 현재 저장소 파일 목록:" >&2
             find . -maxdepth 3 -not -path '*/.*' >&2
             exit 1
           fi
 
           PROJ_DIR="$(dirname "$PROJ_PATH")"
-          echo "Found project in: $PROJ_DIR"
+          PROJ_FILE="$(basename "$PROJ_PATH")"
+          TARGET_NAME="$(basename "$PROJ_PATH" .xcodeproj)"
+          echo "Found Xcode project: $PROJ_DIR/$PROJ_FILE (target: $TARGET_NAME)"
+
           cd "$PROJ_DIR"
 
           xcodebuild \
-            -project remotek.xcodeproj \
-            -target remotek \
+            -project "$PROJ_FILE" \
+            -target "$TARGET_NAME" \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build/DerivedData \
@@ -45,11 +50,14 @@ workflows:
             CODE_SIGN_IDENTITY="" \
             build
 
-          APP_PATH="$(find build/DerivedData -name 'remotek.app' -type d | head -n 1)"
+          APP_PATH="$(find build/DerivedData -name "${TARGET_NAME}.app" -type d | head -n 1)"
           if [ -z "$APP_PATH" ]; then
-            echo "remotek.app 빌드 산출물을 찾을 수 없습니다." >&2
+            echo "${TARGET_NAME}.app 빌드 산출물을 찾을 수 없습니다." >&2
             exit 1
           fi
+
+          # Ensure app display name is remotek even when built from AirPadTouch_FullSource.zip
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName remotek" "$APP_PATH/Info.plist" || true
 
           mkdir -p "$CM_BUILD_DIR/dist" Payload
           cp -R "$APP_PATH" Payload/
