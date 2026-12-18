@@ -38,27 +38,30 @@ workflows:
           echo "Found Xcode project: $PROJ_DIR/$PROJ_FILE (target: $TARGET_NAME)"
 
           cd "$PROJ_DIR"
+          BUILD_OUT="$PWD/build/Products"
+          mkdir -p "$BUILD_OUT"
 
           xcodebuild \
             -project "$PROJ_FILE" \
             -target "$TARGET_NAME" \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/DerivedData \
+            CONFIGURATION_BUILD_DIR="$BUILD_OUT" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build
 
-          APP_PATH="$(find build/DerivedData -name "${TARGET_NAME}.app" -type d | head -n 1)"
+          APP_PATH="$(find "$BUILD_OUT" -maxdepth 2 -name '*.app' -type d | head -n 1)"
           if [ -z "$APP_PATH" ]; then
             echo "${TARGET_NAME}.app 빌드 산출물을 찾을 수 없습니다." >&2
             exit 1
           fi
 
-          # Ensure app display name is remotek even when built from AirPadTouch_FullSource.zip
+          # Ensure app display name is remotek
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName remotek" "$APP_PATH/Info.plist" || true
 
+          rm -rf Payload
           mkdir -p "$CM_BUILD_DIR/dist" Payload
           cp -R "$APP_PATH" Payload/
           zip -qry "$CM_BUILD_DIR/dist/remotek_unsigned.ipa" Payload
