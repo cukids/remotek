@@ -1,0 +1,60 @@
+workflows:
+  remotek-ios-unsigned:
+    name: remotek iOS Unsigned IPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Locate remotek.xcodeproj and build unsigned IPA
+        script: |
+          set -euo pipefail
+
+          # 1. Search entire repository (any depth) for remotek.xcodeproj
+          PROJ_PATH="$(find . -name 'remotek.xcodeproj' -type d | head -n 1 || true)"
+
+          # 2. If not found, automatically unzip any uploaded remotek zip archive
+          if [ -z "$PROJ_PATH" ]; then
+            ZIP_FILE="$(find . -maxdepth 3 -iname '*remotek*.zip' -type f | head -n 1 || true)"
+            if [ -n "$ZIP_FILE" ]; then
+              echo "ZIP 파일 발견 — 자동 압축 해제 중: $ZIP_FILE"
+              unzip -oq "$ZIP_FILE" -d _unzipped_remotek
+              PROJ_PATH="$(find _unzipped_remotek -name 'remotek.xcodeproj' -type d | head -n 1 || true)"
+            fi
+          fi
+
+          # 3. Fallback: if still not found, print repo tree for diagnosis
+          if [ -z "$PROJ_PATH" ]; then
+            echo "remotek.xcodeproj 파일을 찾을 수 없습니다. 현재 저장소 파일 목록:" >&2
+            find . -maxdepth 3 -not -path '*/.*' >&2
+            exit 1
+          fi
+
+          PROJ_DIR="$(dirname "$PROJ_PATH")"
+          echo "Found project in: $PROJ_DIR"
+          cd "$PROJ_DIR"
+
+          xcodebuild \
+            -project remotek.xcodeproj \
+            -target remotek \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+          APP_PATH="$(find build/DerivedData -name 'remotek.app' -type d | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "remotek.app 빌드 산출물을 찾을 수 없습니다." >&2
+            exit 1
+          fi
+
+          mkdir -p "$CM_BUILD_DIR/dist" Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry "$CM_BUILD_DIR/dist/remotek_unsigned.ipa" Payload
+          ls -lh "$CM_BUILD_DIR/dist/remotek_unsigned.ipa"
+          shasum -a 256 "$CM_BUILD_DIR/dist/remotek_unsigned.ipa"
+    artifacts:
+      - dist/*.ipa
